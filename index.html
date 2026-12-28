@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QrEspelho — espelhar o celular no notebook</title>
+<script src="https://unpkg.com/peerjs@1.5.5/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+<style>
+  *{box-sizing:border-box} body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#0b1622;color:#eaf2f8}
+  main{max-width:980px;margin:0 auto;padding:28px 20px 48px}
+  h1{font-size:34px;margin:8px 0 4px} .sub{color:#a9bfd1;font-size:17px;margin:0 0 24px}
+  .card{background:#122334;border:1px solid #1f3a52;border-radius:18px;padding:24px;margin:16px 0}
+  #qr{background:#fff;padding:16px;border-radius:14px;display:inline-block;line-height:0}
+  .passos{font-size:19px;line-height:1.65} .passos b{color:#7fd4ff}
+  #status{font-size:18px;margin:14px 0;min-height:26px} .erro{color:#ff9c9c} .ok{color:#8df0b3}
+  button{font-size:19px;padding:15px 26px;border-radius:12px;border:0;cursor:pointer;background:#1f7ae0;color:#fff;margin:8px 8px 8px 0}
+  button.sec{background:#24425e} button.parar{background:#c0392b}
+  video{width:100%;max-height:82vh;background:#000;border-radius:14px;display:none}
+  .codigo{font-family:ui-monospace,monospace;letter-spacing:2px;color:#a9bfd1}
+  .centro{text-align:center}
+</style>
+</head>
+<body>
+<main>
+  <h1>QrEspelho</h1>
+  <p class="sub">Veja a tela do celular ao vivo aqui no notebook. Somente visualização — nada é gravado e ninguém mexe no celular pelo notebook.</p>
+  <div id="app"></div>
+</main>
+<script>
+(function(){
+  "use strict";
+  var app=document.getElementById('app');
+  var params=new URLSearchParams(location.search);
+  var modo=params.get('modo');
+  function peerId(sessao){return 'qresp-v2-'+sessao.toLowerCase();}
+  function novaSessao(){
+    var chars='ABCDEFGHJKMNPQRSTUVWXYZ23456789',s='',a=new Uint32Array(20);
+    crypto.getRandomValues(a);
+    for(var i=0;i<20;i++)s+=chars[a[i]%chars.length];
+    return s;
+  }
+  function el(html){app.innerHTML=html;}
+  function status(txt,cls){var s=document.getElementById('status');if(s){s.textContent=txt;s.className=cls||'';}}
+
+  if(modo==='enviar'){ telaEnviar((params.get('sala')||'').toUpperCase()); }
+  else { telaReceber(); }
+
+  // ---------- NOTEBOOK: mostra o QR e recebe a tela ----------
+  function telaReceber(){
+    var sessao=novaSessao(), peer=null, chamada=null, expira=Date.now()+10*60*1000, timer=null;
+    el('<div class="card centro">'
+      +'<div class="passos" style="text-align:left"><b>1.</b> Leia este QR Code com o celular<br>'
+      +'<b>2.</b> Autorize no celular<br><b>3.</b> A tela aparece aqui. Pronto.</div>'
+      +'<p id="status">Preparando o QR Code…</p>'
+      +'<div id="qr"></div>'
+      +'<p class="codigo">sessão '+sessao+' · vale 10 minutos</p>'
+      +'<p style="color:#a9bfd1">Galaxy: leia com o app QrEspelho. iPhone: leia com a câmera.</p>'
+      +'<button class="sec" id="novo">Criar QR Code novo</button>'
+      +'<button class="parar" id="encerrar" style="display:none">Encerrar</button>'
+      +'<video id="video" autoplay playsinline muted></video></div>');
+    var destino;
+    if(location.protocol==='http:'||location.protocol==='https:'){
+      destino=location.origin+location.pathname+'?modo=enviar&sala='+sessao;
+    }else{
+      destino='qrespelho://enviar?sala='+sessao;
+    }
+    new QRCode(document.getElementById('qr'),{text:destino,width:320,height:320,correctLevel:QRCode.CorrectLevel.M});
+    document.getElementById('novo').onclick=function(){limpar();telaReceber();};
+    document.getElementById('encerrar').onclick=function(){limpar();telaReceber();};
+    function limpar(){if(timer)clearInterval(timer);try{if(chamada)chamada.close();}catch(e){}try{if(peer)peer.destroy();}catch(e){}}
+    if(typeof Peer==='undefined'){status('Não carregou a biblioteca de conexão. Confira a internet do notebook e recarregue a página.','erro');return;}
+    peer=new Peer(peerId(sessao),{debug:0});
+    peer.on('open',function(){status('Aguardando o celular ler o QR Code…');});
+    peer.on('call',function(call){
+      if(Date.now()>expira){try{call.close();}catch(e){}status('Este QR Code venceu (10 minutos). Toque em Criar QR Code novo.','erro');return;}
+      chamada=call; status('Celular conectando…');
+      call.answer();
+      call.on('stream',function(stream){
+        var v=document.getElementById('video'); v.srcObject=stream; v.style.display='block';
+        document.getElementById('qr').style.display='none';
+        document.getElementById('encerrar').style.display='';
+        status('Espelhando ao vivo ● Somente visualização.','ok');
+      });
+      call.on('close',function(){status('O celular parou de espelhar. Crie um QR Code novo para espelhar de novo.');});
+      call.on('error',function(e){status('Erro na conexão com o celular: '+(e&&e.message||e)+'. Crie um QR Code novo e tente de novo.','erro');});
+    });
+    peer.on('error',function(e){
+      if(e&&e.type==='unavailable-id'){status('Esta sessão já está em uso. Toque em Criar QR Code novo.','erro');}
+      else status('Erro de conexão: '+(e&&e.message||e)+'. Confira a internet e recarregue a página.','erro');
+    });
+    timer=setInterval(function(){
+      if(Date.now()>expira && !chamada){clearInterval(timer);status('Este QR Code venceu (10 minutos). Toque em Criar QR Code novo.','erro');}
+    },5000);
+  }
+
+  // ---------- CELULAR (iPhone): autoriza e envia a tela ----------
+  function telaEnviar(sessao){
+    if(!/^[A-Z0-9]{20}$/.test(sessao)){
+      el('<div class="card"><p id="status" class="erro">Código de sessão inválido. Leia de novo o QR Code na tela do notebook.</p></div>');
+      return;
+    }
+    el('<div class="card centro"><p class="passos">Sessão <span class="codigo">'+sessao+'</span></p>'
+      +'<p id="status">Toque no botão e autorize o compartilhamento da tela.</p>'
+      +'<button id="espelhar">Espelhar minha tela</button>'
+      +'<button class="parar" id="parar" style="display:none">Parar de espelhar</button></div>');
+    var peer=null,chamada=null,stream=null;
+    document.getElementById('espelhar').onclick=function(){
+      if(!navigator.mediaDevices||!navigator.mediaDevices.getDisplayMedia){
+        status('Este navegador não libera a captura da tela. No iPhone, abra este link no Safari (o recurso foi liberado no iOS 27) e tente de novo.','erro');
+        return;
+      }
+      status('Pedindo autorização do sistema…');
+      navigator.mediaDevices.getDisplayMedia({video:true,audio:false}).then(function(s){
+        stream=s;
+        document.getElementById('espelhar').style.display='none';
+        document.getElementById('parar').style.display='';
+        status('Conectando ao notebook…');
+        if(typeof Peer==='undefined'){parar('Não carregou a biblioteca de conexão. Confira a internet e leia o QR de novo.');return;}
+        peer=new Peer({debug:0});
+        peer.on('open',function(){
+          chamada=peer.call(peerId(sessao),stream);
+          if(!chamada){parar('Não encontrou o notebook. Confira se a página do QrEspelho está aberta nele e leia o QR de novo.');return;}
+          chamada.on('error',function(e){parar('Erro na conexão: '+(e&&e.message||e)+'. Leia o QR de novo.');});
+          chamada.on('close',function(){parar('O notebook encerrou o espelhamento.');});
+          var pc=chamada.peerConnection;
+          if(pc)pc.addEventListener('iceconnectionstatechange',function(){
+            if(pc.iceConnectionState==='connected'||pc.iceConnectionState==='completed')
+              status('Espelhando no notebook ● Use o celular normalmente.','ok');
+            if(pc.iceConnectionState==='failed')
+              parar('Não conectou ao notebook. Confira se os dois estão na mesma rede Wi-Fi e leia o QR de novo.');
+          });
+          setTimeout(function(){
+            if(pc&&pc.iceConnectionState!=='connected'&&pc.iceConnectionState!=='completed'&&stream)
+              parar('Não conectou em 20 segundos. Confira se o notebook está com a página aberta, na mesma Wi-Fi, e leia o QR de novo.');
+          },20000);
+        });
+        peer.on('error',function(e){
+          if(e&&e.type==='peer-unavailable')parar('Não encontrou o notebook (QR vencido ou página fechada). Crie um QR novo no notebook e leia de novo.');
+          else parar('Erro de conexão: '+(e&&e.message||e)+'. Leia o QR de novo.');
+        });
+        stream.getVideoTracks()[0].addEventListener('ended',function(){parar('Compartilhamento encerrado. Nada ficou capturando.');});
+      }).catch(function(e){
+        status('Captura não autorizada ou não liberada neste navegador ('+(e&&e.name||'erro')+'). No iPhone, tente no Safari. Sem a sua autorização, nada é espelhado.','erro');
+      });
+    };
+    document.getElementById('parar').onclick=function(){parar('Espelhamento parado por você. Nada ficou capturando.');};
+    function parar(msg){
+      try{if(stream)stream.getTracks().forEach(function(t){t.stop();});}catch(e){}
+      stream=null;
+      try{if(chamada)chamada.close();}catch(e){}
+      try{if(peer)peer.destroy();}catch(e){}
+      document.getElementById('parar').style.display='none';
+      document.getElementById('espelhar').style.display='';
+      status(msg);
+    }
+  }
+})();
+</script>
+</body>
+</html>
